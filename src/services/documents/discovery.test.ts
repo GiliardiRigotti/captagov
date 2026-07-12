@@ -1,0 +1,1 @@
+import{describe,expect,it}from"vitest";import{discoverOfficialDocuments}from"./discovery";describe("document discovery",()=>{it("localiza e classifica links oficiais",()=>{const docs=discoverOfficialDocuments({url_edital:"https://www.gov.br/exemplo/edital.pdf",site:"https://example.com/a.pdf"});expect(docs).toHaveLength(1);expect(docs[0].documentType).toBe("PUBLIC_NOTICE");});});

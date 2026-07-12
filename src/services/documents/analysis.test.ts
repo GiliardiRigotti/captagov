@@ -1,0 +1,2 @@
+import{describe,expect,it}from"vitest";import{analyzeOfficialText}from"./analysis";
+describe("análise documental",()=>{it("extrai evidências sem inventar campos",()=>{const result=analyzeOfficialText("Poderão participar os municípios. Documentos obrigatórios: certidão municipal. É vedada a compra de veículos.");expect(result.eligibleApplicants).toHaveLength(1);expect(result.requiredDocuments).toHaveLength(1);expect(result.prohibitedExpenses).toHaveLength(1);});});

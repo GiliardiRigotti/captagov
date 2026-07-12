@@ -1,0 +1,15 @@
+import type { ConnectorHealth, NormalizedRecord, PublicDataConnector, RawSourceRecord, SearchParameters } from "@/types/connectors";
+import { ConnectorError, fetchJson, validatePublicHttpsUrl } from "../http";
+type CkanResponse<T> = { success: boolean; result?: T; error?: { message?: string; __type?: string } };
+type CkanPackage = { id: string; name: string; title?: string; notes?: string; metadata_modified?: string; organization?: { id?: string; name?: string; title?: string }; tags?: { name: string }[]; resources?: { id: string; name?: string; url: string; format?: string; datastore_active?: boolean }[] };
+type CkanSearch = { count: number; results: CkanPackage[] };
+export class CkanConnector implements PublicDataConnector {
+  readonly sourceType="CKAN";
+  constructor(public id:string,public name:string,private baseUrl:string){validatePublicHttpsUrl(baseUrl);this.baseUrl=baseUrl.replace(/\/$/,"");}
+  private async action<T>(name:string,params:Record<string,string|number>={}){const url=new URL(`${this.baseUrl}/api/3/action/${name}`);Object.entries(params).forEach(([k,v])=>url.searchParams.set(k,String(v)));const body=await fetchJson<CkanResponse<T>>(url.toString(),{allowedHosts:[new URL(this.baseUrl).hostname]});if(!body.success||body.result===undefined)throw new ConnectorError("CKAN_ACTION_ERROR",body.error?.message??`Ação CKAN ${name} falhou.`);return body.result;}
+  async healthCheck():Promise<ConnectorHealth>{const started=Date.now();try{await this.action<Record<string,unknown>>("status_show");return{status:"HEALTHY",checkedAt:new Date().toISOString(),durationMs:Date.now()-started,message:"Action API disponível."};}catch(error){return{status:"ERROR",checkedAt:new Date().toISOString(),durationMs:Date.now()-started,message:error instanceof Error?error.message:"Falha desconhecida."};}}
+  async search(params:SearchParameters){const result=await this.action<CkanSearch>("package_search",{q:params.query??"",rows:Math.min(params.limit??25,100),start:params.offset??0});return result.results.map((item)=>this.raw(item));}
+  async getById(sourceId:string){try{return this.raw(await this.action<CkanPackage>("package_show",{id:sourceId}));}catch{return null;}}
+  private raw(item:CkanPackage):RawSourceRecord{return{sourceId:item.id,sourceUrl:`${this.baseUrl}/dataset/${encodeURIComponent(item.name)}`,sourceUpdatedAt:item.metadata_modified,kind:"CKAN_DATASET",title:item.title??item.name,data:item as unknown as Record<string,unknown>};}
+  async normalize(record:RawSourceRecord):Promise<NormalizedRecord[]>{const data=record.data as unknown as CkanPackage;return[{sourceId:record.sourceId,kind:"DATASET_CANDIDATE",title:record.title??data.name,jurisdiction:"other",officialUrl:record.sourceUrl,attributes:{description:data.notes,organization:data.organization?.title??data.organization?.name,tags:data.tags?.map(t=>t.name)??[],resources:data.resources?.map(r=>({id:r.id,name:r.name,url:r.url,format:r.format?.toUpperCase(),dataStore:Boolean(r.datastore_active)}))??[],warning:"Dataset público; não classificado automaticamente como oportunidade de captação."}}];}
+}
