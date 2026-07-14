@@ -20,3 +20,4 @@ export const secretariatSchema = z.object({
   keywords: z.string().max(2000).default(""),
   excludedKeywords: z.string().max(2000).default(""),
 });
+export type SecretariatInput = z.infer<typeof secretariatSchema>;

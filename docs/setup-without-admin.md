@@ -2,26 +2,31 @@
 
 ## Requisitos
 
-Use Node.js 22 LTS no espaço do usuário. O computador inspecionado possui Node 18.16.1, que não recebe as versões corrigidas das dependências atuais; por isso ele não deve ser usado para executar este projeto. Uma distribuição portátil ou um gerenciador instalado no perfil do usuário dispensa privilégios administrativos. Não instale pacotes globais.
+Use Node.js 22 LTS no espaço do usuário. Uma distribuição portátil ou um gerenciador instalado no perfil do usuário dispensa privilégios administrativos. Não instale pacotes globais.
 
-## Supabase hospedado
+O banco de dados roda em um container Postgres local via Docker — Docker Desktop pode ser instalado sem privilégios administrativos em muitos ambientes corporativos (verifique a política local); caso não seja possível, use uma instância Postgres 16 gerenciada externamente e aponte `DATABASE_URL` para ela.
 
-1. Crie um projeto em `supabase.com`.
-2. Abra o SQL Editor e execute `supabase/migrations/202607100001_phase1_foundation.sql`.
-3. Em Authentication, crie o primeiro usuário (ou habilite o fluxo de convite administrativo).
-4. Copie apenas a URL e a chave publicável para `.env.local`.
+## Banco de dados e autenticação (self-hosted)
+
+1. Suba o Postgres local: `docker compose up -d`.
+2. Copie `.env.example` para `.env.local` e gere um `AUTH_SECRET` (`openssl rand -base64 32`) e um `CRON_SECRET` (`openssl rand -hex 24`) — ambos strings aleatórias, sem formato específico exigido.
+3. Aplique o schema: `npx prisma migrate dev`.
+4. Rode o seed (`npx prisma db seed`) — ele cria o primeiro usuário e organização de desenvolvimento e imprime o e-mail/senha no terminal.
 
 ```powershell
 Copy-Item .env.example .env.local
+docker compose up -d
 npm install
+npx prisma migrate dev
+npx prisma db seed
 npm run dev
 ```
 
 Variáveis:
 
-- `NEXT_PUBLIC_SUPABASE_URL`: URL pública do projeto.
-- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: chave publicável protegida por RLS.
-- `SUPABASE_SERVICE_ROLE_KEY`: reservada a operações futuras exclusivamente no servidor; deixe vazia na Fase 1.
+- `DATABASE_URL`: string de conexão Postgres (`postgresql://captagov:captagov@localhost:5433/captagov?schema=public` para o Docker Compose incluído no repositório).
+- `AUTH_SECRET`: segredo usado pelo Auth.js para assinar sessões — obrigatório, mínimo 32 caracteres.
+- `CRON_SECRET`: segredo compartilhado com o container `cron` (também definido em `docker-compose.yml`) para autorizar `POST /api/cron/sync` — obrigatório para a sincronização automática funcionar.
 - `OFFICIAL_SOURCE_ALLOWED_DOMAINS`: allowlist futura, separada por vírgulas.
 
-O seed é opcional, explicitamente fictício e só para desenvolvimento. Edite o UUID sentinela em `supabase/seed.sql` antes de executá-lo. Ele nunca roda automaticamente.
+Não há tela de cadastro pública: novos usuários são criados via `prisma/seed.ts` ou script equivalente, nunca por uma rota HTTP exposta. Também não há painel manual de conectores: `docker compose up -d` já sobe o container `cron` que sincroniza TCE-SC/Transferegov automaticamente às 00h e 12h.

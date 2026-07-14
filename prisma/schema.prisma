@@ -1,0 +1,561 @@
+// CaptaGov — schema Prisma (Postgres self-hospedado).
+//
+// Este schema substitui o antigo setup Supabase (auth.users + RLS + RPCs).
+// O que NÃO foi trazido para cá, de propósito:
+//   - schema `private` e as funções is_tenant_member/has_tenant_role (SQL)
+//   - todas as RLS policies (row level security)
+//   - as funções `security definer` (bootstrap_organization, create_secretariat_profile,
+//     initialize_phase2_connectors, initialize_phase3_connectors)
+//   - o trigger `seed_system_connectors` (after insert on tenants)
+//   - os índices GIN (busca full-text em opportunities, arrays de competencies/keywords em
+//     secretariats) — não são usados por nenhuma query hoje; decisão consciente de não
+//     recriar, ver docs/architecture.md.
+//
+// A autorização multi-tenant (isolamento por tenant_id + checagem de papel) agora é
+// 100% aplicada em código, em src/lib/tenancy.ts — não há mais nenhum backstop no banco.
+//
+// Convenção de nomes: models/campos em camelCase, mapeados via @@map/@map para as mesmas
+// tabelas/colunas snake_case do schema Supabase original, porque src/services/** e
+// src/types/database.ts já usam esses nomes snake_case e não foram alterados.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum OrganizationType {
+  CITY_HALL
+  CONSULTANCY
+  MUNICIPAL_ASSOCIATION
+  PUBLIC_CONSORTIUM
+  NONPROFIT
+
+  @@map("organization_type")
+}
+
+enum AppRole {
+  PLATFORM_ADMIN
+  ORGANIZATION_ADMIN
+  MUNICIPAL_MANAGER
+  CAPTURE_MANAGER
+  SECRETARIAT_MANAGER
+  PROJECT_EDITOR
+  TECHNICAL_REVIEWER
+  LEGAL_REVIEWER
+  FINANCIAL_REVIEWER
+  VIEWER
+
+  @@map("app_role")
+}
+
+enum ConnectorStatus {
+  NOT_TESTED
+  HEALTHY
+  DEGRADED
+  ERROR
+  DISABLED
+
+  @@map("connector_status")
+}
+
+enum ConnectorRunStatus {
+  RUNNING
+  SUCCESS
+  PARTIAL
+  FAILED
+
+  @@map("connector_run_status")
+}
+
+/// Substitui auth.users (Supabase) + a antiga tabela profiles em um único model.
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  fullName     String?  @map("full_name")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  memberships          Membership[]
+  connectorRuns        ConnectorRun[]
+  opportunityFavorites OpportunityFavorite[]
+  auditLogs            AuditLog[]
+
+  @@map("users")
+}
+
+model Tenant {
+  id               String           @id @default(uuid()) @db.Uuid
+  name             String
+  organizationType OrganizationType @map("organization_type")
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt        DateTime?        @map("deleted_at") @db.Timestamptz(6)
+
+  memberships           Membership[]
+  municipalities        Municipality[]
+  secretariats          Secretariat[]
+  thematicAreas         ThematicArea[]
+  secretariatAreas      SecretariatArea[]
+  needs                 Need[]
+  priorityProjects      PriorityProject[]
+  funds                 Fund[]
+  councils              Council[]
+  auditLogs             AuditLog[]
+  connectors            Connector[]
+  connectorRuns         ConnectorRun[]
+  sourceRecords         SourceRecord[]
+  connectorRecordErrors ConnectorRecordError[]
+  downloadFiles         DownloadFile[]
+  opportunities         Opportunity[]
+  opportunitySources    OpportunitySource[]
+  matches               Match[]
+  opportunityFavorites  OpportunityFavorite[]
+  officialDocuments     OfficialDocument[]
+
+  @@map("tenants")
+}
+
+model Membership {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  role      AppRole  @default(VIEWER)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId])
+  @@index([userId, active])
+  @@map("memberships")
+}
+
+model Municipality {
+  id         String    @id @default(uuid()) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  name       String
+  state      String    @db.Char(2)
+  ibgeCode   String?   @map("ibge_code") @db.Char(7)
+  population Int?
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt  DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  secretariats Secretariat[]
+  funds        Fund[]
+  councils     Council[]
+
+  @@unique([tenantId, ibgeCode])
+  @@map("municipalities")
+}
+
+model Secretariat {
+  id               String    @id @default(uuid()) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  municipalityId   String    @map("municipality_id") @db.Uuid
+  name             String
+  acronym          String?
+  description      String?
+  isSuggested      Boolean   @default(false) @map("is_suggested")
+  competencies     String[]  @default([])
+  keywords         String[]  @default([])
+  excludedKeywords String[]  @default([]) @map("excluded_keywords")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  municipality     Municipality      @relation(fields: [municipalityId], references: [id], onDelete: Cascade)
+  secretariatAreas SecretariatArea[]
+  needs            Need[]
+  priorityProjects PriorityProject[]
+  matches          Match[]
+
+  @@unique([municipalityId, name])
+  @@map("secretariats")
+}
+
+model ThematicArea {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  name      String
+  slug      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  secretariatAreas SecretariatArea[]
+
+  @@unique([tenantId, slug])
+  @@map("thematic_areas")
+}
+
+model SecretariatArea {
+  secretariatId  String @map("secretariat_id") @db.Uuid
+  thematicAreaId String @map("thematic_area_id") @db.Uuid
+  tenantId       String @map("tenant_id") @db.Uuid
+
+  secretariat  Secretariat  @relation(fields: [secretariatId], references: [id], onDelete: Cascade)
+  thematicArea ThematicArea @relation(fields: [thematicAreaId], references: [id], onDelete: Cascade)
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([secretariatId, thematicAreaId])
+  @@map("secretariat_areas")
+}
+
+model Need {
+  id            String    @id @default(uuid()) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  secretariatId String    @map("secretariat_id") @db.Uuid
+  title         String
+  description   String?
+  priority      Int?      @db.SmallInt
+  isSuggested   Boolean   @default(false) @map("is_suggested")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  secretariat Secretariat @relation(fields: [secretariatId], references: [id], onDelete: Cascade)
+
+  @@map("needs")
+}
+
+model PriorityProject {
+  id            String    @id @default(uuid()) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  secretariatId String?   @map("secretariat_id") @db.Uuid
+  name          String
+  description   String?
+  status        String    @default("PLANNED")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  secretariat Secretariat? @relation(fields: [secretariatId], references: [id], onDelete: SetNull)
+
+  @@map("priority_projects")
+}
+
+model Fund {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  municipalityId String    @map("municipality_id") @db.Uuid
+  name           String
+  legalBasis     String?   @map("legal_basis")
+  active         Boolean?
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  municipality Municipality @relation(fields: [municipalityId], references: [id], onDelete: Cascade)
+
+  @@map("funds")
+}
+
+model Council {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  municipalityId String    @map("municipality_id") @db.Uuid
+  name           String
+  legalBasis     String?   @map("legal_basis")
+  active         Boolean?
+  lastMeetingAt  DateTime? @map("last_meeting_at") @db.Date
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  municipality Municipality @relation(fields: [municipalityId], references: [id], onDelete: Cascade)
+
+  @@map("councils")
+}
+
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  tenantId   String?  @map("tenant_id") @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String?  @map("entity_id") @db.Uuid
+  metadata   Json     @default("{}")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  actor  User?   @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("audit_logs")
+}
+
+model Connector {
+  id               String          @id @default(uuid()) @db.Uuid
+  tenantId         String          @map("tenant_id") @db.Uuid
+  connectorKey     String          @map("connector_key")
+  name             String
+  sourceType       String          @map("source_type")
+  enabled          Boolean         @default(true)
+  status           ConnectorStatus @default(NOT_TESTED)
+  configuration    Json            @default("{}")
+  lastCheckedAt    DateTime?       @map("last_checked_at") @db.Timestamptz(6)
+  lastSyncedAt     DateTime?       @map("last_synced_at") @db.Timestamptz(6)
+  lastErrorCode    String?         @map("last_error_code")
+  lastErrorMessage String?         @map("last_error_message")
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  connectorRuns      ConnectorRun[]
+  sourceRecords      SourceRecord[]
+  downloadFiles      DownloadFile[]
+  opportunities      Opportunity[]
+  opportunitySources OpportunitySource[]
+  officialDocuments  OfficialDocument[]
+
+  @@unique([tenantId, connectorKey])
+  @@index([tenantId, enabled])
+  @@map("connectors")
+}
+
+model ConnectorRun {
+  id            String             @id @default(uuid()) @db.Uuid
+  tenantId      String             @map("tenant_id") @db.Uuid
+  connectorId   String             @map("connector_id") @db.Uuid
+  operation     String
+  status        ConnectorRunStatus @default(RUNNING)
+  startedAt     DateTime           @default(now()) @map("started_at") @db.Timestamptz(6)
+  finishedAt    DateTime?          @map("finished_at") @db.Timestamptz(6)
+  durationMs    Int?               @map("duration_ms")
+  receivedCount Int                @default(0) @map("received_count")
+  insertedCount Int                @default(0) @map("inserted_count")
+  updatedCount  Int                @default(0) @map("updated_count")
+  ignoredCount  Int                @default(0) @map("ignored_count")
+  errorCount    Int                @default(0) @map("error_count")
+  summary       Json               @default("{}")
+  createdBy     String?            @map("created_by") @db.Uuid
+
+  tenant                Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  connector             Connector              @relation(fields: [connectorId], references: [id], onDelete: Cascade)
+  createdByUser         User?                  @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+  connectorRecordErrors ConnectorRecordError[]
+
+  @@index([connectorId, startedAt(sort: Desc)])
+  @@map("connector_runs")
+}
+
+model SourceRecord {
+  id                     String    @id @default(uuid()) @db.Uuid
+  tenantId               String    @map("tenant_id") @db.Uuid
+  connectorId            String    @map("connector_id") @db.Uuid
+  sourceRecordId         String    @map("source_record_id")
+  sourceUrl              String    @map("source_url")
+  sourceUpdatedAt        DateTime? @map("source_updated_at") @db.Timestamptz(6)
+  collectedAt            DateTime  @default(now()) @map("collected_at") @db.Timestamptz(6)
+  recordKind             String    @map("record_kind")
+  title                  String?
+  rawData                Json      @map("raw_data")
+  normalizedData         Json?     @map("normalized_data")
+  contentHash            String    @map("content_hash")
+  validationStatus       String    @default("NOT_ANALYZED") @map("validation_status")
+  classification         String?
+  classificationEvidence Json      @default("[]") @map("classification_evidence")
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  connector Connector @relation(fields: [connectorId], references: [id], onDelete: Cascade)
+
+  @@unique([connectorId, sourceRecordId])
+  @@index([tenantId, recordKind])
+  @@index([connectorId, collectedAt(sort: Desc)])
+  @@map("source_records")
+}
+
+model ConnectorRecordError {
+  id             BigInt   @id @default(autoincrement())
+  tenantId       String   @map("tenant_id") @db.Uuid
+  connectorRunId String   @map("connector_run_id") @db.Uuid
+  sourceRecordId String?  @map("source_record_id")
+  errorCode      String   @map("error_code")
+  message        String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  connectorRun ConnectorRun @relation(fields: [connectorRunId], references: [id], onDelete: Cascade)
+
+  @@index([connectorRunId])
+  @@map("connector_record_errors")
+}
+
+model DownloadFile {
+  id              String    @id @default(uuid()) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  connectorId     String    @map("connector_id") @db.Uuid
+  officialUrl     String    @map("official_url")
+  fileName        String    @map("file_name")
+  format          String?
+  sizeBytes       BigInt?   @map("size_bytes")
+  referencePeriod String?   @map("reference_period")
+  checksum        String?
+  lastImportedAt  DateTime? @map("last_imported_at") @db.Timestamptz(6)
+  discoveredAt    DateTime  @default(now()) @map("discovered_at") @db.Timestamptz(6)
+  metadata        Json      @default("{}")
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  connector Connector @relation(fields: [connectorId], references: [id], onDelete: Cascade)
+
+  @@unique([connectorId, officialUrl])
+  @@index([connectorId, discoveredAt(sort: Desc)])
+  @@map("download_files")
+}
+
+model Opportunity {
+  id                     String    @id @default(uuid()) @db.Uuid
+  tenantId               String    @map("tenant_id") @db.Uuid
+  sourceConnectorId      String    @map("source_connector_id") @db.Uuid
+  sourceRecordId         String    @map("source_record_id")
+  sourceName             String    @map("source_name")
+  sourceUrl              String    @map("source_url")
+  sourceUpdatedAt        DateTime? @map("source_updated_at") @db.Timestamptz(6)
+  collectedAt            DateTime  @default(now()) @map("collected_at") @db.Timestamptz(6)
+  title                  String
+  description            String?
+  object                 String?
+  classification         String
+  modality               String?
+  grantorName            String?   @map("grantor_name")
+  grantorCode            String?   @map("grantor_code")
+  beneficiaryName        String?   @map("beneficiary_name")
+  beneficiaryDocument    String?   @map("beneficiary_document")
+  jurisdiction           String
+  state                  String?   @db.Char(2)
+  municipalityCode       String?   @map("municipality_code")
+  municipalityName       String?   @map("municipality_name")
+  eligibleEntityTypes    String[]  @default([]) @map("eligible_entity_types")
+  thematicAreas          String[]  @default([]) @map("thematic_areas")
+  keywords               String[]  @default([])
+  totalValue             Decimal?  @map("total_value")
+  minimumValue           Decimal?  @map("minimum_value")
+  maximumValue           Decimal?  @map("maximum_value")
+  counterpartRequired    Boolean?  @map("counterpart_required")
+  counterpartDescription String?   @map("counterpart_description")
+  openingDate            DateTime? @map("opening_date") @db.Date
+  closingDate            DateTime? @map("closing_date") @db.Date
+  status                 String
+  rawDataReference       String    @map("raw_data_reference")
+  confidenceScore        Int       @default(50) @map("confidence_score") @db.SmallInt
+  validationStatus       String    @default("AUTOMATICALLY_ANALYZED") @map("validation_status")
+  classificationEvidence Json      @default("[]") @map("classification_evidence")
+  warning                String?
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt              DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  tenant             Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sourceConnector    Connector             @relation(fields: [sourceConnectorId], references: [id], onDelete: Cascade)
+  opportunitySources   OpportunitySource[]
+  matches              Match[]
+  opportunityFavorites OpportunityFavorite[]
+  officialDocuments    OfficialDocument[]
+
+  @@unique([sourceConnectorId, sourceRecordId])
+  @@index([tenantId, classification])
+  @@index([tenantId, closingDate])
+  @@map("opportunities")
+}
+
+model OpportunitySource {
+  id                String   @id @default(uuid()) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  opportunityId     String   @map("opportunity_id") @db.Uuid
+  sourceConnectorId String   @map("source_connector_id") @db.Uuid
+  sourceRecordId    String   @map("source_record_id")
+  sourceUrl         String   @map("source_url")
+  evidence          Json     @default("[]")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant          Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  opportunity     Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+  sourceConnector Connector   @relation(fields: [sourceConnectorId], references: [id], onDelete: Cascade)
+
+  @@unique([opportunityId, sourceConnectorId, sourceRecordId])
+  @@map("opportunity_sources")
+}
+
+model Match {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  opportunityId   String   @map("opportunity_id") @db.Uuid
+  secretariatId   String   @map("secretariat_id") @db.Uuid
+  score           Int      @db.SmallInt
+  confidence      String
+  metCriteria     Json     @default("[]") @map("met_criteria")
+  unmetCriteria   Json     @default("[]") @map("unmet_criteria")
+  unknownCriteria Json     @default("[]") @map("unknown_criteria")
+  evidence        Json     @default("[]")
+  risks           Json     @default("[]")
+  recommendation  String
+  calculatedAt    DateTime @default(now()) @map("calculated_at") @db.Timestamptz(6)
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  opportunity Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+  secretariat Secretariat @relation(fields: [secretariatId], references: [id], onDelete: Cascade)
+
+  @@unique([opportunityId, secretariatId])
+  @@index([secretariatId, score(sort: Desc)])
+  @@map("matches")
+}
+
+model OpportunityFavorite {
+  tenantId      String   @map("tenant_id") @db.Uuid
+  opportunityId String   @map("opportunity_id") @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  opportunity Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([opportunityId, userId])
+  @@map("opportunity_favorites")
+}
+
+model OfficialDocument {
+  id                String    @id @default(uuid()) @db.Uuid
+  tenantId          String    @map("tenant_id") @db.Uuid
+  opportunityId     String?   @map("opportunity_id") @db.Uuid
+  sourceConnectorId String?   @map("source_connector_id") @db.Uuid
+  sourceRecordId    String?   @map("source_record_id")
+  title             String
+  documentType      String    @default("OTHER") @map("document_type")
+  purpose           String    @default("Consultar regras e evidências oficiais")
+  officialUrl       String    @map("official_url")
+  mimeType          String?   @map("mime_type")
+  fileName          String?   @map("file_name")
+  sourceName        String    @map("source_name")
+  sourceAgency      String?   @map("source_agency")
+  sourceUpdatedAt   DateTime? @map("source_updated_at") @db.Timestamptz(6)
+  discoveredAt      DateTime  @default(now()) @map("discovered_at") @db.Timestamptz(6)
+  validationStatus  String    @default("OFFICIAL_SOURCE") @map("validation_status")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  tenant          Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  opportunity     Opportunity? @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+  sourceConnector Connector?   @relation(fields: [sourceConnectorId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, officialUrl])
+  @@index([opportunityId])
+  @@index([tenantId, documentType, sourceName])
+  @@map("official_documents")
+}

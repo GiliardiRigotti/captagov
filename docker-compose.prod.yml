@@ -1,0 +1,82 @@
+# ============================================================
+# CaptaGov — Production stack para Hostinger VPS
+#
+# Reverse proxy = container diadesalao-caddy (compartilhado, já
+# roda em outro projeto). O container web só se junta à rede
+# externa diadesalao_diadesalao-network pra ser alcançável por
+# ele; nenhuma porta é publicada no host.
+# ============================================================
+
+name: captagov
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: captagov_db
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - captagov_db_data:/var/lib/postgresql/data
+    networks:
+      - captagov_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    # Postgres 100% isolado: sem port mapping.
+
+  web:
+    image: captagov_web:latest
+    container_name: captagov_web
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL}
+      AUTH_SECRET: ${AUTH_SECRET}
+      CRON_SECRET: ${CRON_SECRET}
+      OFFICIAL_SOURCE_ALLOWED_DOMAINS: ${OFFICIAL_SOURCE_ALLOWED_DOMAINS:-}
+    networks:
+      - captagov_internal
+      - diadesalao_diadesalao-network
+    # Sem port mapping: só a rede docker (Caddy) alcança captagov_web:3000.
+
+  cron:
+    image: alpine:3.20
+    container_name: captagov_cron
+    restart: unless-stopped
+    environment:
+      TZ: America/Sao_Paulo
+      CRON_SECRET: ${CRON_SECRET:?defina CRON_SECRET no .env}
+      SYNC_URL: http://captagov_web:3000/api/cron/sync
+    networks:
+      - captagov_internal
+    depends_on:
+      - web
+    command:
+      - /bin/sh
+      - -c
+      - |
+        apk add --no-cache curl tzdata >/dev/null
+        echo "0 0,12 * * * curl -fsS -X POST -H 'Authorization: Bearer $$CRON_SECRET' $$SYNC_URL >>/var/log/cron.log 2>&1" > /etc/crontabs/root
+        crond -f -l 2
+
+volumes:
+  captagov_db_data:
+    name: captagov_db_data
+
+networks:
+  captagov_internal:
+    name: captagov_internal
+    driver: bridge
+  diadesalao_diadesalao-network:
+    external: true
