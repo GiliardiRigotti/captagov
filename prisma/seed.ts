@@ -2,9 +2,12 @@ import bcrypt from "bcryptjs";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../src/lib/prisma";
 import { DEFAULT_CONNECTORS } from "../src/services/organizations/default-connectors";
+import { DEFAULT_SECRETARIATS } from "../src/services/organizations/default-secretariats";
 
 const DEV_EMAIL = "dev@captagov.local";
 const DEV_PASSWORD = "captagov123";
+const SUPER_EMAIL = "super@captagov.local";
+const SUPER_PASSWORD = "superadmin123";
 
 const THEMATIC_AREAS = ["gestão pública", "modernização administrativa", "governo digital", "transformação digital", "inovação pública", "cidades inteligentes", "participação social", "transparência", "integração de dados", "atendimento ao cidadão", "infraestrutura institucional", "capacitação de servidores", "defesa civil", "articulação governamental", "desenvolvimento regional"];
 const NEEDS = ["desenvolvimento e modernização de sistemas", "integração de bases", "digitalização de serviços", "aquisição de equipamentos", "capacitação", "implantação de laboratório de inovação", "melhoria de atendimento", "monitoramento climático", "governança de dados", "melhoria de processos"];
@@ -12,6 +15,14 @@ const NEEDS = ["desenvolvimento e modernização de sistemas", "integração de 
 const slugify = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
 async function main() {
+  // Super admin de desenvolvimento — administra a plataforma, sem membership.
+  const superPasswordHash = await bcrypt.hash(SUPER_PASSWORD, 12);
+  await prisma.user.upsert({
+    where: { email: SUPER_EMAIL },
+    create: { email: SUPER_EMAIL, passwordHash: superPasswordHash, fullName: "Super Admin (dev)", isSuperAdmin: true },
+    update: { passwordHash: superPasswordHash, isSuperAdmin: true, active: true },
+  });
+
   const passwordHash = await bcrypt.hash(DEV_PASSWORD, 12);
   const user = await prisma.user.upsert({
     where: { email: DEV_EMAIL },
@@ -40,6 +51,21 @@ async function main() {
     update: { isSuggested: true },
   });
 
+  for (const defaultSecretariat of DEFAULT_SECRETARIATS) {
+    await prisma.secretariat.upsert({
+      where: { municipalityId_name: { municipalityId: municipality.id, name: defaultSecretariat.name } },
+      create: {
+        tenantId: tenant.id,
+        municipalityId: municipality.id,
+        name: defaultSecretariat.name,
+        acronym: defaultSecretariat.acronym,
+        keywords: defaultSecretariat.keywords,
+        isSuggested: true,
+      },
+      update: {},
+    });
+  }
+
   for (const areaName of THEMATIC_AREAS) {
     await prisma.thematicArea.upsert({
       where: { tenantId_slug: { tenantId: tenant.id, slug: slugify(areaName) } },
@@ -61,8 +87,8 @@ async function main() {
   });
 
   console.log("\nSeed concluído.");
-  console.log(`  E-mail: ${DEV_EMAIL}`);
-  console.log(`  Senha:  ${DEV_PASSWORD}`);
+  console.log(`  Admin municipal — E-mail: ${DEV_EMAIL} / Senha: ${DEV_PASSWORD}`);
+  console.log(`  Super admin     — E-mail: ${SUPER_EMAIL} / Senha: ${SUPER_PASSWORD}`);
   console.log(`  Tenant: ${tenant.name} (${tenant.id})\n`);
 }
 

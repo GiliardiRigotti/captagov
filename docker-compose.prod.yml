@@ -45,11 +45,24 @@ services:
       AUTH_SECRET: ${AUTH_SECRET}
       CRON_SECRET: ${CRON_SECRET}
       OFFICIAL_SOURCE_ALLOWED_DOMAINS: ${OFFICIAL_SOURCE_ALLOWED_DOMAINS:-}
+      # Bootstrap idempotente do Super Admin no start (scripts/bootstrap-super-admin.mjs).
+      SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:-}
+      SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD:-}
     networks:
       - captagov_internal
       - diadesalao_diadesalao-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
     # Sem port mapping: só a rede docker (Caddy) alcança captagov_web:3000.
 
+  # Agendador da sincronização do Radar. No start: espera o web ficar
+  # saudável, dispara UMA sincronização imediata (o Radar não sobe vazio
+  # após o deploy) e então agenda as próximas via CRON_SCHEDULE
+  # (padrão: a cada 3 horas).
   cron:
     image: alpine:3.20
     container_name: captagov_cron
@@ -58,16 +71,28 @@ services:
       TZ: America/Sao_Paulo
       CRON_SECRET: ${CRON_SECRET:?defina CRON_SECRET no .env}
       SYNC_URL: http://captagov_web:3000/api/cron/sync
+      HEALTH_URL: http://captagov_web:3000/api/health
+      CRON_SCHEDULE: ${CRON_SCHEDULE:-0 */3 * * *}
     networks:
       - captagov_internal
     depends_on:
-      - web
+      web:
+        condition: service_healthy
     command:
       - /bin/sh
       - -c
       - |
         apk add --no-cache curl tzdata >/dev/null
-        echo "0 0,12 * * * curl -fsS -X POST -H 'Authorization: Bearer $$CRON_SECRET' $$SYNC_URL >>/var/log/cron.log 2>&1" > /etc/crontabs/root
+        echo "[cron] aguardando o app responder em $$HEALTH_URL…"
+        until curl -fsS -o /dev/null "$$HEALTH_URL"; do sleep 5; done
+        echo "[cron] app saudável — disparando sincronização inicial do Radar…"
+        if curl -fsS --max-time 1800 -X POST -H "Authorization: Bearer $$CRON_SECRET" "$$SYNC_URL" -o /dev/null; then
+          echo "[cron] sincronização inicial concluída."
+        else
+          echo "[cron] sincronização inicial falhou — a agenda cobre a próxima janela."
+        fi
+        echo "$$CRON_SCHEDULE curl -fsS --max-time 1800 -X POST -H 'Authorization: Bearer $$CRON_SECRET' $$SYNC_URL >/proc/1/fd/1 2>&1" > /etc/crontabs/root
+        echo "[cron] agenda instalada: $$CRON_SCHEDULE"
         crond -f -l 2
 
 volumes:

@@ -5,7 +5,8 @@ import { getCurrentUserId, AuthorizationError } from "@/lib/tenancy";
 import { bootstrapOrganization, AlreadyMemberError } from "@/services/organizations/bootstrap";
 import { createSecretariatProfile } from "@/services/organizations/secretariat";
 
-export type ActionState = { ok: boolean; message: string; errors?: Record<string, string[]> };
+export type { ActionState } from "@/lib/action-state";
+import type { ActionState } from "@/lib/action-state";
 
 export async function createOrganization(_: ActionState, formData: FormData): Promise<ActionState> {
   const parsed = organizationSchema.safeParse(Object.fromEntries(formData));

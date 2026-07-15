@@ -3,7 +3,7 @@ import { syncAllConnectors } from "@/services/connectors/sync";
 
 /**
  * Disparo da sincronização automática de conectores. Chamado por um cron
- * externo (ver serviço `cron` em docker-compose.yml) duas vezes ao dia,
+ * externo (ver serviço `cron` em docker-compose.yml) no start do stack e na agenda CRON_SCHEDULE,
  * nunca por um usuário logado — por isso a autorização é um segredo
  * compartilhado (CRON_SECRET), não uma sessão.
  */

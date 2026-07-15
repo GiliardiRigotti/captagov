@@ -31,6 +31,7 @@ COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/prisma ./prisma
+COPY --from=builder /app/scripts ./scripts
 COPY --from=builder /app/next.config.js ./next.config.js
 
 RUN chown -R nextjs:nodejs /app
@@ -40,4 +41,7 @@ EXPOSE 3000
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
-CMD ["sh", "-c", "npx prisma migrate deploy && npx next start -H 0.0.0.0 -p 3000"]
+# migrate deploy: aplica migrações pendentes (aditivas — não quebra dados);
+# bootstrap-super-admin: cria/promove o Super Admin a partir das envs
+# SUPER_ADMIN_EMAIL/SUPER_ADMIN_PASSWORD (idempotente, promote-only).
+CMD ["sh", "-c", "npx prisma migrate deploy && node scripts/bootstrap-super-admin.mjs && npx next start -H 0.0.0.0 -p 3000"]
