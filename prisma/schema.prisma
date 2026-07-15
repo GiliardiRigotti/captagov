@@ -37,6 +37,13 @@ enum OrganizationType {
   @@map("organization_type")
 }
 
+enum TenantStatus {
+  ACTIVE
+  INACTIVE
+
+  @@map("tenant_status")
+}
+
 enum AppRole {
   PLATFORM_ADMIN
   ORGANIZATION_ADMIN
@@ -73,12 +80,18 @@ enum ConnectorRunStatus {
 
 /// Substitui auth.users (Supabase) + a antiga tabela profiles em um único model.
 model User {
-  id           String   @id @default(uuid()) @db.Uuid
-  email        String   @unique
-  passwordHash String   @map("password_hash")
-  fullName     String?  @map("full_name")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                 String    @id @default(uuid()) @db.Uuid
+  email              String    @unique
+  passwordHash       String    @map("password_hash")
+  fullName           String?   @map("full_name")
+  cpf                String?   @unique
+  phone              String?
+  active             Boolean   @default(true)
+  isSuperAdmin       Boolean   @default(false) @map("is_super_admin")
+  lastAccessAt       DateTime? @map("last_access_at") @db.Timestamptz(6)
+  mustChangePassword Boolean   @default(false) @map("must_change_password")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   memberships          Membership[]
   connectorRuns        ConnectorRun[]
@@ -92,6 +105,13 @@ model Tenant {
   id               String           @id @default(uuid()) @db.Uuid
   name             String
   organizationType OrganizationType @map("organization_type")
+  status           TenantStatus     @default(ACTIVE)
+  cnpj             String?          @unique
+  email            String?
+  phone            String?
+  addressLine      String?          @map("address_line")
+  addressCity      String?          @map("address_city")
+  zipCode          String?          @map("zip_code")
   createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt        DateTime?        @map("deleted_at") @db.Timestamptz(6)
@@ -121,16 +141,19 @@ model Tenant {
 }
 
 model Membership {
-  id        String   @id @default(uuid()) @db.Uuid
-  tenantId  String   @map("tenant_id") @db.Uuid
-  userId    String   @map("user_id") @db.Uuid
-  role      AppRole  @default(VIEWER)
-  active    Boolean  @default(true)
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  role          AppRole  @default(VIEWER)
+  active        Boolean  @default(true)
+  secretariatId String?  @map("secretariat_id") @db.Uuid
+  position      String?
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  secretariat Secretariat? @relation(fields: [secretariatId], references: [id], onDelete: SetNull)
 
   @@unique([tenantId, userId])
   @@index([userId, active])
@@ -178,6 +201,7 @@ model Secretariat {
   needs            Need[]
   priorityProjects PriorityProject[]
   matches          Match[]
+  memberships      Membership[]
 
   @@unique([municipalityId, name])
   @@map("secretariats")
@@ -288,6 +312,7 @@ model AuditLog {
   entityType String   @map("entity_type")
   entityId   String?  @map("entity_id") @db.Uuid
   metadata   Json     @default("{}")
+  ipAddress  String?  @map("ip_address")
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)

@@ -13,9 +13,9 @@ function toConnectorRow(connector: { id: string; connectorKey: string; name: str
 export type SyncResult = { connectorId: string; connectorName: string; status: "SUCCESS" | "PARTIAL" | "FAILED"; received: number; inserted: number; updated: number; ignored: number; errors: number };
 
 /**
- * Sincroniza um único conector. Roda sem sessão de usuário — usado tanto pelo
- * agendador (node-cron, ver instrumentation.ts) quanto poderia ser chamado
- * manualmente por um script administrativo. Isolamento por erro de registro
+ * Sincroniza um único conector. Roda sem sessão de usuário — usado pelo
+ * agendador externo (container cron → POST /api/cron/sync) e pelo sync
+ * inicial disparado ao criar um município. Isolamento por erro de registro
  * é preservado: um registro com falha não aborta os demais.
  */
 export async function syncConnectorRecord(connectorRecord: { id: string; tenantId: string; connectorKey: string; name: string; sourceType: string; configuration: unknown }): Promise<SyncResult> {
@@ -187,9 +187,7 @@ export async function syncConnectorRecord(connectorRecord: { id: string; tenantI
   return { connectorId: id, connectorName: connectorRecord.name, status, received, inserted, updated, ignored, errors };
 }
 
-/** Sincroniza todos os conectores habilitados de todos os tenants. Usado pelo agendador (instrumentation.ts). */
-export async function syncAllConnectors(): Promise<SyncResult[]> {
-  const connectors = await prisma.connector.findMany({ where: { enabled: true } });
+async function syncConnectorList(connectors: Awaited<ReturnType<typeof prisma.connector.findMany>>): Promise<SyncResult[]> {
   const results: SyncResult[] = [];
   for (const connector of connectors) {
     try {
@@ -200,4 +198,28 @@ export async function syncAllConnectors(): Promise<SyncResult[]> {
     }
   }
   return results;
+}
+
+/**
+ * Sincroniza todos os conectores habilitados de todos os tenants ATIVOS.
+ * Municípios inativados (ou soft-deletados) são pulados até serem reativados.
+ * Usado pelo agendador externo (container cron → POST /api/cron/sync).
+ */
+export async function syncAllConnectors(): Promise<SyncResult[]> {
+  const connectors = await prisma.connector.findMany({
+    where: { enabled: true, tenant: { status: "ACTIVE", deletedAt: null } },
+  });
+  return syncConnectorList(connectors);
+}
+
+/**
+ * Sincroniza os conectores de um único tenant — disparado em background
+ * (next/server after) logo depois que o Super Admin cadastra um município,
+ * para o Radar nascer populado sem esperar a próxima janela da cron.
+ */
+export async function syncTenantConnectors(tenantId: string): Promise<SyncResult[]> {
+  const connectors = await prisma.connector.findMany({
+    where: { enabled: true, tenantId, tenant: { status: "ACTIVE", deletedAt: null } },
+  });
+  return syncConnectorList(connectors);
 }

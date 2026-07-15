@@ -29,4 +29,4 @@ Variáveis:
 - `CRON_SECRET`: segredo compartilhado com o container `cron` (também definido em `docker-compose.yml`) para autorizar `POST /api/cron/sync` — obrigatório para a sincronização automática funcionar.
 - `OFFICIAL_SOURCE_ALLOWED_DOMAINS`: allowlist futura, separada por vírgulas.
 
-Não há tela de cadastro pública: novos usuários são criados via `prisma/seed.ts` ou script equivalente, nunca por uma rota HTTP exposta. Também não há painel manual de conectores: `docker compose up -d` já sobe o container `cron` que sincroniza TCE-SC/Transferegov automaticamente às 00h e 12h.
+Não há tela de cadastro pública: o Super Admin cria municípios e administradores em `/admin`; o administrador municipal cria os usuários do próprio município em `/dashboard/usuarios`. Também não há painel manual de conectores: `docker compose up -d` já sobe o container `cron` que sincroniza TCE-SC/Transferegov automaticamente no start e depois a cada 3 horas (CRON_SCHEDULE).
