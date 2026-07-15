@@ -14,5 +14,13 @@ export async function POST(request: Request) {
     });
   }
   await signOut({ redirect: false });
-  return NextResponse.redirect(new URL("/login", request.url), 303);
+
+  // Atrás do proxy reverso (Caddy, sem porta publicada), request.url pode
+  // refletir o bind interno do servidor Next.js (0.0.0.0:3000) em vez do
+  // host público — usamos os mesmos headers encaminhados que o trustHost
+  // do Auth.js já confia (auth.config.ts) para montar a URL correta.
+  const requestUrl = new URL(request.url);
+  const proto = request.headers.get("x-forwarded-proto") ?? requestUrl.protocol.replace(":", "");
+  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? requestUrl.host;
+  return NextResponse.redirect(new URL("/login", `${proto}://${host}`), 303);
 }
