@@ -10,3 +10,9 @@ export function classifyTransferegov(type:string,data:Record<string,unknown>,now
   const open=ends.some(end=>end>=now)&&(!starts.length||starts.some(start=>start<=now));
   return open?{primary:"OPEN_PROGRAM",labels:["OPEN_PROGRAM"],evidence:["Programa de Parcerias com janela de captação vigente."],warning:"Elegibilidade ainda depende das regras e do público do programa."}:{primary:"INTELLIGENCE",labels:["INTELLIGENCE"],evidence:["Nenhuma janela vigente foi confirmada nos campos de captação."],warning:"Não apresentar como oportunidade aberta."};
 }
+export function classifyParceria(data:Record<string,unknown>):ClassificationResult{
+  const situacao=String(data.in_situacao_parceria??"");
+  const publicacao=Array.isArray(data.publicacoes_parceria)?data.publicacoes_parceria[0]as Record<string,unknown>|undefined:undefined;
+  if(situacao==="Em Captação")return{primary:"OPEN_PROGRAM",labels:["OPEN_PROGRAM"],evidence:["Parceria com situação 'Em Captação' na API oficial.",...(typeof publicacao?.ds_documento_publicado==="string"?[`Publicação: ${publicacao.ds_documento_publicado}.`]:[])],warning:"Confirme objeto, elegibilidade e prazos na página oficial da parceria."};
+  return{primary:"MONITORING",labels:["MONITORING"],evidence:[`Parceria com situação '${situacao||"não informada"}' na API oficial.`],warning:"Registro de acompanhamento; não representa oportunidade aberta."};
+}

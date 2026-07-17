@@ -5,6 +5,22 @@ import { buildConnector, type ConnectorRow } from "@/services/connectors/registr
 import { toOpportunityDraft } from "@/services/normalization/opportunity";
 import { scoreOpportunity } from "@/services/matching/score";
 import { discoverOfficialDocuments } from "@/services/documents/discovery";
+import { DEFAULT_CONNECTORS } from "@/services/organizations/default-connectors";
+
+/**
+ * Conectores de sistema (semeados por connectorKey em todo tenant) não têm UI
+ * de edição: a configuração definida no código é a fonte da verdade. Antes de
+ * cada rodada, realinha a configuração salva no banco com DEFAULT_CONNECTORS,
+ * para que mudanças de endpoints/baseUrl alcancem tenants já existentes.
+ */
+async function reconcileDefaultConnectorConfigs(tenantId?: string) {
+  for (const def of DEFAULT_CONNECTORS) {
+    await prisma.connector.updateMany({
+      where: { connectorKey: def.connectorKey, ...(tenantId ? { tenantId } : {}) },
+      data: { configuration: def.configuration as Prisma.InputJsonValue },
+    });
+  }
+}
 
 function toConnectorRow(connector: { id: string; connectorKey: string; name: string; sourceType: string; configuration: unknown }): ConnectorRow {
   return { id: connector.id, connector_key: connector.connectorKey, name: connector.name, source_type: connector.sourceType, configuration: connector.configuration as Record<string, unknown> };
@@ -206,6 +222,7 @@ async function syncConnectorList(connectors: Awaited<ReturnType<typeof prisma.co
  * Usado pelo agendador externo (container cron → POST /api/cron/sync).
  */
 export async function syncAllConnectors(): Promise<SyncResult[]> {
+  await reconcileDefaultConnectorConfigs();
   const connectors = await prisma.connector.findMany({
     where: { enabled: true, tenant: { status: "ACTIVE", deletedAt: null } },
   });
@@ -218,6 +235,7 @@ export async function syncAllConnectors(): Promise<SyncResult[]> {
  * para o Radar nascer populado sem esperar a próxima janela da cron.
  */
 export async function syncTenantConnectors(tenantId: string): Promise<SyncResult[]> {
+  await reconcileDefaultConnectorConfigs(tenantId);
   const connectors = await prisma.connector.findMany({
     where: { enabled: true, tenantId, tenant: { status: "ACTIVE", deletedAt: null } },
   });

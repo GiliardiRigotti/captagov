@@ -7,7 +7,8 @@ import { redirect } from "next/navigation";
 import { Pagination } from "@/components/pagination";
 import { toggleFavorite } from "./actions";
 
-const labels: Record<string, string> = { OPEN_PROGRAM: "Programa aberto", DESTINED_RESOURCE: "Recurso destinado", CONDITIONAL_TRANSFER: "Transferência condicionada", INTELLIGENCE: "Inteligência", MONITORING: "Acompanhamento", TED: "TED", OTHER: "Precisa de validação" };
+import { classificationLabels as labels } from "@/lib/labels";
+
 const recipientLabels: Record<string, string> = { MUNICIPAL_FUND: "Fundo municipal", MUNICIPALITY: "Município / prefeitura", STATE: "Estado", FEDERAL_DISTRICT: "Distrito Federal", PUBLIC_CONSORTIUM: "Consórcio público", NONPROFIT: "Organização da sociedade civil", SPECIFIC_BENEFICIARY: "Beneficiário específico" };
 
 export default async function RadarPage({ searchParams }: { searchParams: Promise<{ q?: string; classification?: string; source?: string; modality?: string; recipient?: string; minScore?: string; page?: string }> }) {

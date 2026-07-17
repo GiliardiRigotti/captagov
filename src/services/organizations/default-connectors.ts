@@ -59,7 +59,7 @@ export const TRANSFEREGOV_CONNECTORS: DefaultConnector[] = [
     connectorKey: "transferegov-parcerias",
     name: "Transferegov — Parcerias",
     sourceType: "TRANSFEREGOV_PARCERIAS",
-    configuration: { baseUrl: "https://api-publica.transferegov.gestao.gov.br/parcerias", endpoint: "programa" },
+    configuration: { baseUrl: "https://api-publica.transferegov.gestao.gov.br/parcerias", endpoints: ["programa", "parceria?in_situacao_parceria=Em Captação"] },
   },
   {
     connectorKey: "transferegov-downloads",
