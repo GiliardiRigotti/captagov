@@ -37,3 +37,11 @@ Os registros TCE-SC são referências cadastrais. Datasets CKAN são candidatos 
 Os conectores armazenam as evidências determinísticas usadas na classificação. Endpoints adicionais podem ser incluídos sem alterar o contrato comum.
 
 TCE-SC e Transferegov são conectores fixos de sistema e são provisionados automaticamente para cada tenant. Somente instâncias CKAN permanecem configuráveis pelo administrador, pois cada portal possui domínio e capacidades próprios.
+
+## SC Transferências (CGE-SC)
+
+- Fonte estadual (Estado de SC → municípios/OSCs), complementar ao Transferegov (federal). É a **primeira fonte de jurisdição estadual** (`jurisdiction: "state"`, `state: "SC"`).
+- Endpoint GraphQL (POST) `https://sctransf-api.prod.okd4.ciasc.sc.gov.br/graphql`, operação `Editais`, paginado por `paginacao: {pagina, tamanho}`. O helper `fetchGraphql` valida host/HTTPS e trata `errors` como os demais conectores.
+- Classificação: `OPEN_PROGRAM` quando `disponibilidade = "Disponível"` **e** a data corrente está dentro de `dtinicioproposta`/`dtterminoproposta`; caso contrário `MONITORING`.
+- **Não há página de detalhe por edital.** A "fonte" navegável é a página de consulta `https://consultas.sctransferencias.cge.sc.gov.br/editais`; o edital em si é um PDF em `.../programa-documento/edital/{cdprogramatransferencia}`, injetado no `data` do registro e capturado pelo pipeline comum de documentos (`discoverOfficialDocuments`) como `PUBLIC_NOTICE`.
+- Risco: host de infraestrutura (cluster OKD/CIASC) sem OpenAPI/SLA público como o Transferegov. Schema derivado de captura; mitigado com timeout, teto de páginas e classificação conservadora. Só o documento `edital` é conhecido — eventuais anexos não são enumeráveis por ora.

@@ -69,4 +69,13 @@ export const TRANSFEREGOV_CONNECTORS: DefaultConnector[] = [
   },
 ];
 
-export const DEFAULT_CONNECTORS: DefaultConnector[] = [...TCE_SC_CONNECTORS, ...TRANSFEREGOV_CONNECTORS];
+export const SCTRANSFERENCIAS_CONNECTORS: DefaultConnector[] = [
+  {
+    connectorKey: "sctransferencias-editais",
+    name: "SC Transferências — Editais",
+    sourceType: "SCTRANSFERENCIAS_EDITAIS",
+    configuration: { baseUrl: "https://sctransf-api.prod.okd4.ciasc.sc.gov.br/graphql" },
+  },
+];
+
+export const DEFAULT_CONNECTORS: DefaultConnector[] = [...TCE_SC_CONNECTORS, ...TRANSFEREGOV_CONNECTORS, ...SCTRANSFERENCIAS_CONNECTORS];

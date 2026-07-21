@@ -22,6 +22,21 @@ export async function fetchJson<T>(input: string, options: { allowedHosts?: stri
     throw new ConnectorError("NETWORK_ERROR", "Não foi possível consultar a fonte oficial.", true);
   } finally { clearTimeout(timer); }
 }
+export async function fetchGraphql<T>(input: string, body: { operationName?: string; query: string; variables?: Record<string, unknown> }, options: { allowedHosts?: string[]; timeoutMs?: number } = {}): Promise<T> {
+  const url = validatePublicHttpsUrl(input, options.allowedHosts);
+  const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 15000);
+  try {
+    const response = await fetch(url, { method: "POST", signal: controller.signal, redirect: "error", headers: { "Content-Type": "application/json", Accept: "application/json", "User-Agent": "CaptaGov/0.1 (+public-data-connector)" }, cache: "no-store", body: JSON.stringify(body) });
+    if (!response.ok) throw new ConnectorError(`HTTP_${response.status}`, `Fonte respondeu HTTP ${response.status}.`, response.status >= 500 || response.status === 429);
+    const json = await response.json() as { data?: T; errors?: { message?: string }[] };
+    if (json.errors?.length) throw new ConnectorError("GRAPHQL_ERROR", json.errors.map((item) => item.message).filter(Boolean).join("; ") || "A fonte retornou erro GraphQL.");
+    return json.data as T;
+  } catch (error) {
+    if (error instanceof ConnectorError) throw error;
+    if (error instanceof Error && error.name === "AbortError") throw new ConnectorError("TIMEOUT", "Tempo limite da fonte excedido.", true);
+    throw new ConnectorError("NETWORK_ERROR", "Não foi possível consultar a fonte oficial.", true);
+  } finally { clearTimeout(timer); }
+}
 export async function fetchText(input:string,options:{allowedHosts?:string[];timeoutMs?:number}={}):Promise<string>{
   const url=validatePublicHttpsUrl(input,options.allowedHosts);const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),options.timeoutMs??20000);
   try{const response=await fetch(url,{signal:controller.signal,redirect:"error",headers:{Accept:"text/html,application/json","User-Agent":"CaptaGov/0.1 (+public-data-connector)"},cache:"no-store"});if(!response.ok)throw new ConnectorError(`HTTP_${response.status}`,`Fonte respondeu HTTP ${response.status}.`,response.status>=500||response.status===429);return await response.text();}catch(error){if(error instanceof ConnectorError)throw error;if(error instanceof Error&&error.name==="AbortError")throw new ConnectorError("TIMEOUT","Tempo limite da fonte excedido.",true);throw new ConnectorError("NETWORK_ERROR","Não foi possível consultar a fonte oficial.",true);}finally{clearTimeout(timer);}
