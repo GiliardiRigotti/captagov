@@ -10,14 +10,26 @@ import { DEFAULT_CONNECTORS } from "@/services/organizations/default-connectors"
 /**
  * Conectores de sistema (semeados por connectorKey em todo tenant) não têm UI
  * de edição: a configuração definida no código é a fonte da verdade. Antes de
- * cada rodada, realinha a configuração salva no banco com DEFAULT_CONNECTORS,
- * para que mudanças de endpoints/baseUrl alcancem tenants já existentes.
+ * cada rodada: (1) realinha a configuração salva no banco com DEFAULT_CONNECTORS,
+ * para que mudanças de endpoints/baseUrl alcancem tenants já existentes; e
+ * (2) cria os conectores default que faltarem, para que uma fonte de sistema
+ * nova (ex.: SC Transferências) alcance tenants criados antes dela sem backfill
+ * manual — todo município ativo passa a ter todas as fontes na próxima sync.
  */
 async function reconcileDefaultConnectorConfigs(tenantId?: string) {
   for (const def of DEFAULT_CONNECTORS) {
     await prisma.connector.updateMany({
       where: { connectorKey: def.connectorKey, ...(tenantId ? { tenantId } : {}) },
       data: { configuration: def.configuration as Prisma.InputJsonValue },
+    });
+  }
+  const tenants = tenantId
+    ? [{ id: tenantId }]
+    : await prisma.tenant.findMany({ where: { status: "ACTIVE", deletedAt: null }, select: { id: true } });
+  for (const tenant of tenants) {
+    await prisma.connector.createMany({
+      data: DEFAULT_CONNECTORS.map((def) => ({ ...def, tenantId: tenant.id, configuration: def.configuration as Prisma.InputJsonValue })),
+      skipDuplicates: true,
     });
   }
 }
